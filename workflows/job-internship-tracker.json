@@ -1,0 +1,161 @@
+{
+  "name": "AI Job & Internship Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "schedule-daily",
+      "name": "Daily Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://www.arbeitnow.com/api/job-board-api",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "fetch-jobs",
+      "name": "Fetch Public Job Listings",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const PROFILE = {\n  keywords: ['intern', 'internship', 'software engineer', 'backend', 'frontend', 'python', 'machine learning', 'artificial intelligence', 'data science', 'developer', 'graduate'],\n  exclude: ['senior', 'staff', 'principal', '10+ years', '15+ years'],\n  locationTerms: ['india', 'remote', 'hybrid']\n};\nconst payload = $input.first().json;\nconst jobs = Array.isArray(payload.data) ? payload.data : (Array.isArray(payload) ? payload : []);\nconst seen = new Set();\nconst output = [];\nfor (const job of jobs) {\n  const title = String(job.title || '');\n  const description = String(job.description || '').replace(/<[^>]*>/g, ' ');\n  const tags = Array.isArray(job.tags) ? job.tags.join(' ') : '';\n  const location = String(job.location || '');\n  const text = `${title} ${description} ${tags} ${location}`.toLowerCase();\n  const url = job.url || job.slug || '';\n  if (!url || seen.has(url)) continue;\n  seen.add(url);\n  if (PROFILE.exclude.some(term => text.includes(term))) continue;\n  const matched = PROFILE.keywords.filter(term => text.includes(term));\n  const locationMatch = PROFILE.locationTerms.some(term => location.toLowerCase().includes(term));\n  const score = Math.min(100, matched.length * 15 + (locationMatch ? 10 : 0) + (/intern|internship/i.test(title) ? 20 : 0));\n  if (score < 25) continue;\n  output.push({json:{title,company:job.company_name || job.company || 'Not specified',location:location || 'Not specified',score,matchedKeywords:matched,url,source:'Arbeitnow',discoveredAt:new Date().toISOString()}});\n}\noutput.sort((a,b)=>b.json.score-a.json.score);\nreturn output.slice(0,20);"
+      },
+      "id": "score-jobs",
+      "name": "Filter and Score Matches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "score-condition",
+              "leftValue": "={{ $json.score }}",
+              "rightValue": 40,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "high-relevance",
+      "name": "Relevant Matches Only",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        760,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.ALERT_FROM_EMAIL }}",
+        "toEmail": "={{ $env.ALERT_TO_EMAIL }}",
+        "subject": "={{ '[Job Tracker] ' + $json.score + '/100 — ' + $json.title }}",
+        "emailFormat": "text",
+        "text": "={{ 'New opportunity match\\n\\nRole: ' + $json.title + '\\nCompany: ' + $json.company + '\\nLocation: ' + $json.location + '\\nMatch score: ' + $json.score + '/100\\nMatched terms: ' + $json.matchedKeywords.join(', ') + '\\nSource: ' + $json.source + '\\nApply / details: ' + $json.url }}"
+      },
+      "id": "send-alert",
+      "name": "Email Opportunity Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1020,
+        100
+      ]
+    }
+  ],
+  "connections": {
+    "Daily Schedule": {
+      "main": [
+        [
+          {
+            "node": "Fetch Public Job Listings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Public Job Listings": {
+      "main": [
+        [
+          {
+            "node": "Filter and Score Matches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter and Score Matches": {
+      "main": [
+        [
+          {
+            "node": "Relevant Matches Only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Relevant Matches Only": {
+      "main": [
+        [
+          {
+            "node": "Email Opportunity Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "versionId": "initial-job-tracker-v1",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
